@@ -112,25 +112,11 @@ function buildPreviewUrl(productId: string, index: number, category: string, sor
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-// SSR-safe default state — always represents "no overlay, default filters"
-const DEFAULT_STATE: UrlState = {
-  view: "plp",
-  category: "all",
-  sort: "popular",
-  previewProductId: null,
-  previewIndex: 0,
-  pdpSlug: null,
-  pdpVariant: null,
-  pdpColor: null,
-}
-
 export function PLPShell() {
-  // `isMounted` guards ALL client-only state from rendering during SSR/hydration.
-  // Nothing that depends on window.location or window.innerWidth renders until
-  // after the first commit — eliminating every hydration mismatch.
-  const [isMounted, setIsMounted] = useState(false)
-  const [urlState, setUrlState] = useState<UrlState>(DEFAULT_STATE)
-  const [isMobile, setIsMobile] = useState(false)
+  // This component only runs in the browser (ssr:false in page.tsx).
+  // State is initialised directly from window.location — no isMounted guard needed.
+  const [urlState, setUrlState] = useState<UrlState>(() => parseUrl(window.location.href))
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768)
   const [searchQuery, setSearchQuery] = useState("")
   const [showSortMenu, setShowSortMenu] = useState(false)
 
@@ -138,17 +124,10 @@ export function PLPShell() {
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const lastPreviewedId = useRef<string | null>(null)
 
-  // Single effect on mount — reads real URL and screen size, then marks mounted.
-  // Nothing in the render tree depends on urlState.view until isMounted is true,
-  // so there is zero chance of a server/client HTML mismatch.
+  // Listen for browser back/forward and window resize
   useEffect(() => {
     const sync = () => setUrlState(parseUrl(window.location.href))
     const checkMobile = () => setIsMobile(window.innerWidth < 768)
-
-    sync()
-    checkMobile()
-    setIsMounted(true)
-
     window.addEventListener("popstate", sync)
     window.addEventListener("resize", checkMobile)
     return () => {
@@ -257,7 +236,7 @@ export function PLPShell() {
     ? PRODUCTS.find((p) => p.slug === urlState.pdpSlug) ?? null
     : null
 
-  if (isMounted && urlState.view === "pdp" && pdpProduct) {
+  if (urlState.view === "pdp" && pdpProduct) {
     return <PDPView product={pdpProduct} onBack={handlePDPBack} />
   }
 
@@ -362,7 +341,7 @@ export function PLPShell() {
       <main
         className={cn(
           "max-w-7xl mx-auto px-4 py-6 transition-all duration-300",
-          isMounted && urlState.view === "preview" && "pointer-events-none"
+          urlState.view === "preview" && "pointer-events-none"
         )}
         id="main-content"
       >
@@ -373,7 +352,7 @@ export function PLPShell() {
           </p>
           <div className="hidden md:flex items-center gap-2 text-xs font-mono text-muted-foreground bg-muted/60 px-3 py-1.5 rounded-full border border-dashed border-border max-w-lg truncate">
             <span className="text-muted-foreground/60">URL:</span>
-            <span className="truncate" suppressHydrationWarning>{annotatedUrl}</span>
+            <span className="truncate">{annotatedUrl}</span>
           </div>
         </div>
 
@@ -382,7 +361,7 @@ export function PLPShell() {
           <div
             className={cn(
               "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4",
-              isMounted && urlState.view === "preview" && "blur-[1px] scale-[0.99] transition-all duration-300"
+              urlState.view === "preview" && "blur-[1px] scale-[0.99] transition-all duration-300"
             )}
           >
             {products.map((product) => (
@@ -412,8 +391,8 @@ export function PLPShell() {
         )}
       </main>
 
-      {/* ── Preview Overlays — only rendered after mount so no hydration mismatch ── */}
-      {isMounted && urlState.view === "preview" && previewProduct && (
+      {/* ── Preview Overlays ── */}
+      {urlState.view === "preview" && previewProduct && (
         <>
           {isMobile && (
             <MobilePreview
