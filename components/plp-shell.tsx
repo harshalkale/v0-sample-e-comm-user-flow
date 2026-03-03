@@ -112,13 +112,22 @@ function buildPreviewUrl(productId: string, index: number, category: string, sor
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
+// SSR-safe default state — always represents "no overlay, default filters"
+const DEFAULT_STATE: UrlState = {
+  view: "plp",
+  category: "all",
+  sort: "popular",
+  previewProductId: null,
+  previewIndex: 0,
+  pdpSlug: null,
+  pdpVariant: null,
+  pdpColor: null,
+}
+
 export function PLPShell() {
-  // Derive UI state directly from the browser URL — no Next.js router involved
-  const [urlState, setUrlState] = useState<UrlState>(() =>
-    typeof window !== "undefined"
-      ? parseUrl(window.location.href)
-      : parseUrl("/")
-  )
+  // Start with a stable server-safe default. The real URL is read in useEffect
+  // so there is never a server/client HTML mismatch.
+  const [urlState, setUrlState] = useState<UrlState>(DEFAULT_STATE)
 
   const [isMobile, setIsMobile] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
@@ -128,10 +137,11 @@ export function PLPShell() {
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const lastPreviewedId = useRef<string | null>(null)
 
-  // Sync state from URL on mount and on popstate (browser back/forward)
+  // On mount: read the real URL once, then listen for browser back/forward.
+  // The popstate listener is NOT called on initial mount — only on history changes.
+  // The initial sync() call here is the only place we read window.location on mount.
   useEffect(() => {
     const sync = () => setUrlState(parseUrl(window.location.href))
-    // Ensure initial state is correct after hydration
     sync()
     window.addEventListener("popstate", sync)
     return () => window.removeEventListener("popstate", sync)
@@ -360,7 +370,7 @@ export function PLPShell() {
           </p>
           <div className="hidden md:flex items-center gap-2 text-xs font-mono text-muted-foreground bg-muted/60 px-3 py-1.5 rounded-full border border-dashed border-border max-w-lg truncate">
             <span className="text-muted-foreground/60">URL:</span>
-            <span className="truncate">{annotatedUrl}</span>
+            <span className="truncate" suppressHydrationWarning>{annotatedUrl}</span>
           </div>
         </div>
 
