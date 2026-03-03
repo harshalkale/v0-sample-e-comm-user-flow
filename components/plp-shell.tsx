@@ -1,7 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import { useRouter, useSearchParams, usePathname } from "next/navigation"
+import { useEffect, useRef, useState, useCallback } from "react"
 import { Search, SlidersHorizontal, X, ChevronDown } from "lucide-react"
 import { ProductCard } from "@/components/product-card"
 import { MobilePreview } from "@/components/mobile-preview"
@@ -16,7 +15,8 @@ import {
 } from "@/lib/products"
 import { cn } from "@/lib/utils"
 
-// ─── URL helpers ─────────────────────────────────────────────────────────────
+// ─── URL State ───────────────────────────────────────────────────────────────
+
 type AppView = "plp" | "preview" | "pdp"
 
 interface UrlState {
@@ -24,13 +24,26 @@ interface UrlState {
   category: string
   sort: string
   previewProductId: string | null
-  previewIndex: number | null
+  previewIndex: number
   pdpSlug: string | null
   pdpVariant: string | null
   pdpColor: string | null
 }
 
-function parseUrl(pathname: string, params: URLSearchParams): UrlState {
+function parseUrl(url: string): UrlState {
+  // Parse both pathname and search from a full URL string (or just path+search)
+  let pathname: string
+  let params: URLSearchParams
+  try {
+    // Works for both absolute and relative URLs
+    const u = new URL(url, "http://x")
+    pathname = u.pathname
+    params = u.searchParams
+  } catch {
+    pathname = "/"
+    params = new URLSearchParams()
+  }
+
   const pdpMatch = pathname.match(/^\/p\/(.+)$/)
   if (pdpMatch) {
     return {
@@ -38,41 +51,74 @@ function parseUrl(pathname: string, params: URLSearchParams): UrlState {
       category: "all",
       sort: "popular",
       previewProductId: null,
-      previewIndex: null,
+      previewIndex: 0,
       pdpSlug: pdpMatch[1],
       pdpVariant: params.get("variant"),
       pdpColor: params.get("color"),
     }
   }
+
   const previewOpen = params.get("previewOpen") === "1"
   const previewProductId = params.get("previewProductId")
   return {
     view: previewOpen && previewProductId ? "preview" : "plp",
     category: params.get("category") ?? "all",
     sort: params.get("sort") ?? "popular",
-    previewProductId: previewProductId,
-    previewIndex: params.has("previewIndex") ? Number(params.get("previewIndex")) : null,
+    previewProductId: previewProductId ?? null,
+    previewIndex: params.has("previewIndex") ? Number(params.get("previewIndex")) : 0,
     pdpSlug: null,
     pdpVariant: null,
     pdpColor: null,
   }
 }
 
-// ─── Sorting ──────────────────────────────────────────────────────────────────
+// ─── Sorting ─────────────────────────────────────────────────────────────────
+
 function sortProducts(products: Product[], sort: string): Product[] {
   const copy = [...products]
   if (sort === "price-asc") return copy.sort((a, b) => a.price - b.price)
   if (sort === "price-desc") return copy.sort((a, b) => b.price - a.price)
   if (sort === "newest") return copy.sort((a, b) => (a.badge === "New" ? -1 : b.badge === "New" ? 1 : 0))
-  return copy.sort((a, b) => b.reviewCount - a.reviewCount) // popular
+  return copy.sort((a, b) => b.reviewCount - a.reviewCount)
+}
+
+// ─── History helpers ──────────────────────────────────────────────────────────
+
+function historyPush(url: string) {
+  window.history.pushState(null, "", url)
+}
+
+function historyReplace(url: string) {
+  window.history.replaceState(null, "", url)
+}
+
+function buildPLPUrl(category: string, sort: string): string {
+  const p = new URLSearchParams()
+  if (category !== "all") p.set("category", category)
+  if (sort !== "popular") p.set("sort", sort)
+  const qs = p.toString()
+  return qs ? `/?${qs}` : "/"
+}
+
+function buildPreviewUrl(productId: string, index: number, category: string, sort: string): string {
+  const p = new URLSearchParams()
+  if (category !== "all") p.set("category", category)
+  if (sort !== "popular") p.set("sort", sort)
+  p.set("previewOpen", "1")
+  p.set("previewProductId", productId)
+  p.set("previewIndex", String(index))
+  return `/?${p.toString()}`
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
+
 export function PLPShell() {
-  const router = useRouter()
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
-  const urlState = parseUrl(pathname, searchParams)
+  // Derive UI state directly from the browser URL — no Next.js router involved
+  const [urlState, setUrlState] = useState<UrlState>(() =>
+    typeof window !== "undefined"
+      ? parseUrl(window.location.href)
+      : parseUrl("/")
+  )
 
   const [isMobile, setIsMobile] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
@@ -81,6 +127,15 @@ export function PLPShell() {
   // Card refs for returning focus
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const lastPreviewedId = useRef<string | null>(null)
+
+  // Sync state from URL on mount and on popstate (browser back/forward)
+  useEffect(() => {
+    const sync = () => setUrlState(parseUrl(window.location.href))
+    // Ensure initial state is correct after hydration
+    sync()
+    window.addEventListener("popstate", sync)
+    return () => window.removeEventListener("popstate", sync)
+  }, [])
 
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768)
@@ -91,11 +146,7 @@ export function PLPShell() {
 
   // Lock body scroll when preview or PDP is open
   useEffect(() => {
-    if (urlState.view !== "plp") {
-      document.body.style.overflow = "hidden"
-    } else {
-      document.body.style.overflow = ""
-    }
+    document.body.style.overflow = urlState.view !== "plp" ? "hidden" : ""
     return () => { document.body.style.overflow = "" }
   }, [urlState.view])
 
@@ -119,68 +170,65 @@ export function PLPShell() {
   })
   const products = sortProducts(filtered, urlState.sort)
 
-  // ── Shallow-route helpers ──
-  function buildPLPUrl(overrides: Partial<{ category: string; sort: string }> = {}) {
-    const p = new URLSearchParams()
-    const cat = overrides.category ?? urlState.category
-    const sort = overrides.sort ?? urlState.sort
-    if (cat !== "all") p.set("category", cat)
-    if (sort !== "popular") p.set("sort", sort)
-    return `/${p.toString() ? "?" + p.toString() : ""}`
-  }
+  // ── Navigation callbacks (all use History API — no Next.js router) ──
 
-  function buildPreviewUrl(productId: string, index: number) {
-    const p = new URLSearchParams(searchParams.toString())
-    // Remove any pdp params
-    p.delete("pdpSlug")
-    p.set("previewOpen", "1")
-    p.set("previewProductId", productId)
-    p.set("previewIndex", String(index))
-    return `/?${p.toString()}`
-  }
+  const openPreview = useCallback(
+    (product: Product) => {
+      lastPreviewedId.current = product.id
+      const index = products.findIndex((p) => p.id === product.id)
+      const url = buildPreviewUrl(product.id, index === -1 ? 0 : index, urlState.category, urlState.sort)
+      historyPush(url)
+      setUrlState(parseUrl(url))
+    },
+    [products, urlState.category, urlState.sort]
+  )
 
-  function openPreview(product: Product) {
-    lastPreviewedId.current = product.id
-    const index = products.findIndex((p) => p.id === product.id)
-    const url = buildPreviewUrl(product.id, index === -1 ? 0 : index)
-    router.push(url, { scroll: false })
-  }
+  const closePreview = useCallback(() => {
+    const url = buildPLPUrl(urlState.category, urlState.sort)
+    historyPush(url)
+    setUrlState(parseUrl(url))
+  }, [urlState.category, urlState.sort])
 
-  function closePreview() {
-    const p = new URLSearchParams(searchParams.toString())
-    p.delete("previewOpen")
-    p.delete("previewProductId")
-    p.delete("previewIndex")
-    router.push(`/?${p.toString()}`, { scroll: false })
-  }
+  const handleCarouselIndexChange = useCallback(
+    (index: number) => {
+      const product = products[index]
+      if (!product) return
+      const url = buildPreviewUrl(product.id, index, urlState.category, urlState.sort)
+      historyReplace(url)
+      setUrlState(parseUrl(url))
+    },
+    [products, urlState.category, urlState.sort]
+  )
 
-  function navigateToPDP(product: Product) {
-    router.push(`/p/${product.slug}?variant=${product.variants[0]?.id ?? ""}&color=${product.colors[0]?.id ?? ""}`)
-  }
+  const navigateToPDP = useCallback((product: Product) => {
+    const url = `/p/${product.slug}?variant=${product.variants[0]?.id ?? ""}&color=${product.colors[0]?.id ?? ""}`
+    // Full navigation for the PDP — let Next.js handle the actual route change
+    window.location.href = url
+  }, [])
 
-  function handleCategoryChange(cat: string) {
-    router.push(buildPLPUrl({ category: cat }), { scroll: false })
-  }
+  const handleCategoryChange = useCallback(
+    (cat: string) => {
+      const url = buildPLPUrl(cat, urlState.sort)
+      historyPush(url)
+      setUrlState(parseUrl(url))
+    },
+    [urlState.sort]
+  )
 
-  function handleSortChange(sort: string) {
-    setShowSortMenu(false)
-    router.push(buildPLPUrl({ sort }), { scroll: false })
-  }
+  const handleSortChange = useCallback(
+    (sort: string) => {
+      setShowSortMenu(false)
+      const url = buildPLPUrl(urlState.category, sort)
+      historyPush(url)
+      setUrlState(parseUrl(url))
+    },
+    [urlState.category]
+  )
 
-  // ── PDP back navigation ──
-  function handlePDPBack() {
-    router.back()
-  }
-
-  // ── Desktop carousel index change ──
-  function handleCarouselIndexChange(index: number) {
-    const product = products[index]
-    if (!product) return
-    const p = new URLSearchParams(searchParams.toString())
-    p.set("previewProductId", product.id)
-    p.set("previewIndex", String(index))
-    router.replace(`/?${p.toString()}`, { scroll: false })
-  }
+  // ── Back from PDP (only shown when PLPShell renders the PDP inline) ──
+  const handlePDPBack = useCallback(() => {
+    window.history.back()
+  }, [])
 
   // ── Derive active preview product ──
   const previewProduct = urlState.previewProductId
@@ -191,7 +239,7 @@ export function PLPShell() {
     urlState.previewIndex ??
     (previewProduct ? products.findIndex((p) => p.id === previewProduct.id) : 0)
 
-  // ── PDP view ──
+  // ── PDP view (inline, when PLPShell is mounted on /p/[slug]) ──
   const pdpProduct = urlState.pdpSlug
     ? PRODUCTS.find((p) => p.slug === urlState.pdpSlug) ?? null
     : null
@@ -201,6 +249,12 @@ export function PLPShell() {
   }
 
   const currentSort = SORT_OPTIONS.find((s) => s.id === urlState.sort) ?? SORT_OPTIONS[0]
+
+  // ── Current URL for annotation ──
+  const annotatedUrl =
+    urlState.view === "preview" && previewProduct
+      ? buildPreviewUrl(previewProduct.id, previewIndex, urlState.category, urlState.sort)
+      : buildPLPUrl(urlState.category, urlState.sort)
 
   return (
     <div className="min-h-screen bg-background">
@@ -304,14 +358,9 @@ export function PLPShell() {
           <p className="text-sm text-muted-foreground">
             <span className="font-semibold text-foreground">{products.length}</span> products
           </p>
-          {/* URL state annotation */}
           <div className="hidden md:flex items-center gap-2 text-xs font-mono text-muted-foreground bg-muted/60 px-3 py-1.5 rounded-full border border-dashed border-border max-w-lg truncate">
             <span className="text-muted-foreground/60">URL:</span>
-            <span className="truncate">
-              {urlState.view === "preview" && previewProduct
-                ? `/?previewOpen=1&previewProductId=${previewProduct.id}&previewIndex=${previewIndex}`
-                : buildPLPUrl()}
-            </span>
+            <span className="truncate">{annotatedUrl}</span>
           </div>
         </div>
 
@@ -353,7 +402,6 @@ export function PLPShell() {
       {/* ── Preview Overlays ── */}
       {urlState.view === "preview" && previewProduct && (
         <>
-          {/* Mobile */}
           {isMobile && (
             <MobilePreview
               product={previewProduct}
@@ -362,7 +410,6 @@ export function PLPShell() {
               onNavigateToPDP={navigateToPDP}
             />
           )}
-          {/* Desktop */}
           {!isMobile && (
             <DesktopCarousel
               products={products}
@@ -375,7 +422,7 @@ export function PLPShell() {
         </>
       )}
 
-      {/* Sort backdrop (mobile) */}
+      {/* Sort backdrop */}
       {showSortMenu && (
         <div
           className="fixed inset-0 z-40"
