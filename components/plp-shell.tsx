@@ -125,10 +125,11 @@ const DEFAULT_STATE: UrlState = {
 }
 
 export function PLPShell() {
-  // Start with a stable server-safe default. The real URL is read in useEffect
-  // so there is never a server/client HTML mismatch.
+  // `isMounted` guards ALL client-only state from rendering during SSR/hydration.
+  // Nothing that depends on window.location or window.innerWidth renders until
+  // after the first commit — eliminating every hydration mismatch.
+  const [isMounted, setIsMounted] = useState(false)
   const [urlState, setUrlState] = useState<UrlState>(DEFAULT_STATE)
-
   const [isMobile, setIsMobile] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [showSortMenu, setShowSortMenu] = useState(false)
@@ -137,21 +138,23 @@ export function PLPShell() {
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const lastPreviewedId = useRef<string | null>(null)
 
-  // On mount: read the real URL once, then listen for browser back/forward.
-  // The popstate listener is NOT called on initial mount — only on history changes.
-  // The initial sync() call here is the only place we read window.location on mount.
+  // Single effect on mount — reads real URL and screen size, then marks mounted.
+  // Nothing in the render tree depends on urlState.view until isMounted is true,
+  // so there is zero chance of a server/client HTML mismatch.
   useEffect(() => {
     const sync = () => setUrlState(parseUrl(window.location.href))
-    sync()
-    window.addEventListener("popstate", sync)
-    return () => window.removeEventListener("popstate", sync)
-  }, [])
+    const checkMobile = () => setIsMobile(window.innerWidth < 768)
 
-  useEffect(() => {
-    const check = () => setIsMobile(window.innerWidth < 768)
-    check()
-    window.addEventListener("resize", check)
-    return () => window.removeEventListener("resize", check)
+    sync()
+    checkMobile()
+    setIsMounted(true)
+
+    window.addEventListener("popstate", sync)
+    window.addEventListener("resize", checkMobile)
+    return () => {
+      window.removeEventListener("popstate", sync)
+      window.removeEventListener("resize", checkMobile)
+    }
   }, [])
 
   // Lock body scroll when preview or PDP is open
@@ -254,7 +257,7 @@ export function PLPShell() {
     ? PRODUCTS.find((p) => p.slug === urlState.pdpSlug) ?? null
     : null
 
-  if (urlState.view === "pdp" && pdpProduct) {
+  if (isMounted && urlState.view === "pdp" && pdpProduct) {
     return <PDPView product={pdpProduct} onBack={handlePDPBack} />
   }
 
@@ -359,7 +362,7 @@ export function PLPShell() {
       <main
         className={cn(
           "max-w-7xl mx-auto px-4 py-6 transition-all duration-300",
-          urlState.view === "preview" && "pointer-events-none"
+          isMounted && urlState.view === "preview" && "pointer-events-none"
         )}
         id="main-content"
       >
@@ -379,7 +382,7 @@ export function PLPShell() {
           <div
             className={cn(
               "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4",
-              urlState.view === "preview" && "blur-[1px] scale-[0.99] transition-all duration-300"
+              isMounted && urlState.view === "preview" && "blur-[1px] scale-[0.99] transition-all duration-300"
             )}
           >
             {products.map((product) => (
@@ -409,8 +412,8 @@ export function PLPShell() {
         )}
       </main>
 
-      {/* ── Preview Overlays ── */}
-      {urlState.view === "preview" && previewProduct && (
+      {/* ── Preview Overlays — only rendered after mount so no hydration mismatch ── */}
+      {isMounted && urlState.view === "preview" && previewProduct && (
         <>
           {isMobile && (
             <MobilePreview
