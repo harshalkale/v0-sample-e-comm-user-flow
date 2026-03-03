@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, useCallback } from "react"
+import { motion, AnimatePresence, LayoutGroup } from "framer-motion"
 import { Search, SlidersHorizontal, X, ChevronDown } from "lucide-react"
 import { ProductCard } from "@/components/product-card"
 import { MobilePreview } from "@/components/mobile-preview"
@@ -192,10 +193,13 @@ export function PLPShell() {
     [products, urlState.category, urlState.sort]
   )
 
+  // Navigate to PDP — use historyPush so it's instant with no full page reload.
+  // The PLPShell renders PDPView inline via AnimatePresence, so the layout
+  // transition from mini-preview image -> PDP hero image is seamless.
   const navigateToPDP = useCallback((product: Product) => {
     const url = `/p/${product.slug}?variant=${product.variants[0]?.id ?? ""}&color=${product.colors[0]?.id ?? ""}`
-    // Full navigation for the PDP — let Next.js handle the actual route change
-    window.location.href = url
+    historyPush(url)
+    setUrlState(parseUrl(url))
   }, [])
 
   const handleCategoryChange = useCallback(
@@ -236,8 +240,17 @@ export function PLPShell() {
     ? PRODUCTS.find((p) => p.slug === urlState.pdpSlug) ?? null
     : null
 
+  // PDP is rendered inline — no full page navigation, instant shared-element transition
   if (urlState.view === "pdp" && pdpProduct) {
-    return <PDPView product={pdpProduct} onBack={handlePDPBack} />
+    return (
+      <LayoutGroup>
+        <PDPView
+          product={pdpProduct}
+          onBack={handlePDPBack}
+          sourceImageLayoutId={`card-image-${pdpProduct.id}`}
+        />
+      </LayoutGroup>
+    )
   }
 
   const currentSort = SORT_OPTIONS.find((s) => s.id === urlState.sort) ?? SORT_OPTIONS[0]
@@ -249,6 +262,7 @@ export function PLPShell() {
       : buildPLPUrl(urlState.category, urlState.sort)
 
   return (
+    <LayoutGroup>
     <div className="min-h-screen bg-background">
       {/* ── Header ── */}
       <header className="sticky top-0 z-30 bg-background/90 backdrop-blur-md border-b border-border">
@@ -392,27 +406,29 @@ export function PLPShell() {
       </main>
 
       {/* ── Preview Overlays ── */}
-      {urlState.view === "preview" && previewProduct && (
-        <>
-          {isMobile && (
-            <MobilePreview
-              product={previewProduct}
-              allProducts={products}
-              onClose={closePreview}
-              onNavigateToPDP={navigateToPDP}
-            />
-          )}
-          {!isMobile && (
-            <DesktopCarousel
-              products={products}
-              initialIndex={previewIndex}
-              onClose={closePreview}
-              onNavigateToPDP={navigateToPDP}
-              onIndexChange={handleCarouselIndexChange}
-            />
-          )}
-        </>
-      )}
+      <AnimatePresence>
+        {urlState.view === "preview" && previewProduct && (
+          <>
+            {isMobile && (
+              <MobilePreview
+                product={previewProduct}
+                allProducts={products}
+                onClose={closePreview}
+                onNavigateToPDP={navigateToPDP}
+              />
+            )}
+            {!isMobile && (
+              <DesktopCarousel
+                products={products}
+                initialIndex={previewIndex}
+                onClose={closePreview}
+                onNavigateToPDP={navigateToPDP}
+                onIndexChange={handleCarouselIndexChange}
+              />
+            )}
+          </>
+        )}
+      </AnimatePresence>
 
       {/* Sort backdrop */}
       {showSortMenu && (
@@ -436,5 +452,6 @@ export function PLPShell() {
         </div>
       </div>
     </div>
+    </LayoutGroup>
   )
 }
