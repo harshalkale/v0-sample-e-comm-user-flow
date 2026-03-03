@@ -193,14 +193,17 @@ export function PLPShell() {
     [products, urlState.category, urlState.sort]
   )
 
-  // Navigate to PDP — use historyPush so it's instant with no full page reload.
-  // The PLPShell renders PDPView inline via AnimatePresence, so the layout
-  // transition from mini-preview image -> PDP hero image is seamless.
+  // Navigate to PDP — shallow-routes the URL only. The DesktopCarousel sheet
+  // handles its own "full" mode expansion in-place, so we never unmount the PLP.
+  // On mobile the MobilePreview calls this and we do a full inline swap.
   const navigateToPDP = useCallback((product: Product) => {
     const url = `/p/${product.slug}?variant=${product.variants[0]?.id ?? ""}&color=${product.colors[0]?.id ?? ""}`
     historyPush(url)
-    setUrlState(parseUrl(url))
-  }, [])
+    // Only swap to PDP view on mobile — desktop sheet handles it internally
+    if (isMobile) {
+      setUrlState(parseUrl(url))
+    }
+  }, [isMobile])
 
   const handleCategoryChange = useCallback(
     (cat: string) => {
@@ -221,7 +224,7 @@ export function PLPShell() {
     [urlState.category]
   )
 
-  // ── Back from PDP (only shown when PLPShell renders the PDP inline) ──
+  // Back from PDP inline view (mobile only — desktop uses sheet's own back button)
   const handlePDPBack = useCallback(() => {
     window.history.back()
   }, [])
